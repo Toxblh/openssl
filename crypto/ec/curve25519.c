@@ -793,6 +793,12 @@ static void fe51_invert(fe51 out, const fe51 z)
     fe51_mul(out, t1, t0);
 }
 
+#ifdef X25519_E2K
+/* curve25519_e2k.c: the same ladder in straight-line code for Elbrus */
+void ossl_x25519_scalar_mult_e2k(uint8_t out[32], const uint8_t scalar[32],
+    const uint8_t point[32]);
+#endif
+
 /*
  * Duplicate of original x25519_scalar_mult_generic, but using
  * fe51_* subroutines.
@@ -804,6 +810,11 @@ static void x25519_scalar_mult(uint8_t out[32], const uint8_t scalar[32],
     uint8_t e[32];
     unsigned swap = 0;
     int pos;
+
+#ifdef X25519_E2K
+    ossl_x25519_scalar_mult_e2k(out, scalar, point);
+    return;
+#endif
 
 #ifdef BASE_2_64_IMPLEMENTED
     if (x25519_fe64_eligible()) {

@@ -67,6 +67,15 @@ IF[{- !$disabled{asm} -}]
     $ECDEF_riscv64=ECP_SM2P256_ASM
   ENDIF
 
+  IF[{- !$disabled{'ecx'} -}]
+    $ECASM_e2k=$ECASM_e2k curve25519_e2k.c
+    $ECDEF_e2k=$ECDEF_e2k X25519_E2K
+    $ECASM_e2kv6=$ECASM_e2kv6 curve25519_e2k.c
+    $ECDEF_e2kv6=$ECDEF_e2kv6 X25519_E2K
+    $ECASM_e2kv7=$ECASM_e2kv7 curve25519_e2k.c
+    $ECDEF_e2kv7=$ECDEF_e2kv7 X25519_E2K
+  ENDIF
+
   # Now that we have defined all the arch specific variables, use the
   # appropriate one, and define the appropriate macros
   IF[$ECASM_{- $target{asm_arch} -}]
