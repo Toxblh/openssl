@@ -59,6 +59,13 @@ IF[{- !$disabled{asm} -}]
 
   $ECASM_c64xplus=
 
+  $ECASM_e2k=ecp_nistz256.c ecp_nistz256-e2k.c
+  $ECDEF_e2k=ECP_NISTZ256_ASM ECP_NISTZ256_C_TABLE
+  $ECASM_e2kv6=$ECASM_e2k
+  $ECDEF_e2kv6=$ECDEF_e2k
+  $ECASM_e2kv7=$ECASM_e2k
+  $ECDEF_e2kv7=$ECDEF_e2k
+
   IF[{- !$disabled{'sm2'} -}]
     $ECASM_riscv64=ecp_sm2p256.c  ecp_sm2p256-riscv64.S
     IF[{- !$disabled{'sm2-precomp'} -}]
