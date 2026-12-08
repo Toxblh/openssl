@@ -528,6 +528,52 @@ static int MOD_EXP_CTIME_COPY_TO_PREBUF(const BIGNUM *b, int top,
     return 1;
 }
 
+#if defined(__e2k__) && defined(SIXTY_FOUR_BIT_LONG)
+/*
+ * e2k: the generic loop below recomputes the column mask for every table
+ * word and reads the table through a volatile pointer; on an in-order core
+ * that is ~5 cycles per word (5 500 cycles for one RSA-2048 window, a fifth
+ * of the whole private-key operation).  Here the masks are computed once
+ * per call, with the same constant-time compare and value barrier, and each
+ * row is one straight-line AND/OR expression: every word of the row is
+ * still read, in a fixed order, and nothing depends on idx except the mask
+ * values.
+ */
+#define E2K_CM(k) \
+    const BN_ULONG c##k = value_barrier_bn((BN_ULONG)0 - (constant_time_eq_int(k, idx) & 1));
+#define E2K_GATHER(name, XS, MASKS, ROW)                                       \
+    static void name(BN_ULONG *out, int top, const BN_ULONG *t, int idx)       \
+    {                                                                          \
+        int i = idx / XS;                                                      \
+        BN_ULONG y0, y1, y2, y3;                                               \
+                                                                               \
+        idx &= XS - 1;                                                         \
+        y0 = value_barrier_bn((BN_ULONG)0 - (constant_time_eq_int(i, 0) & 1)); \
+        y1 = value_barrier_bn((BN_ULONG)0 - (constant_time_eq_int(i, 1) & 1)); \
+        y2 = value_barrier_bn((BN_ULONG)0 - (constant_time_eq_int(i, 2) & 1)); \
+        y3 = value_barrier_bn((BN_ULONG)0 - (constant_time_eq_int(i, 3) & 1)); \
+        {                                                                      \
+            MASKS                                                              \
+            for (i = 0; i < top; i++, t += 4 * XS)                             \
+                out[i] = ROW;                                                  \
+        }                                                                      \
+    }
+#define E2K_SEL(XS, k) \
+    (((t[k] & y0) | (t[k + XS] & y1) | (t[k + 2 * XS] & y2) | (t[k + 3 * XS] & y3)) & c##k)
+#define E2K_SEL4(XS, a, b, c, d) \
+    ((E2K_SEL(XS, a) | E2K_SEL(XS, b)) | (E2K_SEL(XS, c) | E2K_SEL(XS, d)))
+E2K_GATHER(bn_gather_e2k_w4, 4, E2K_CM(0) E2K_CM(1) E2K_CM(2) E2K_CM(3),
+    E2K_SEL4(4, 0, 1, 2, 3))
+E2K_GATHER(bn_gather_e2k_w5, 8,
+    E2K_CM(0) E2K_CM(1) E2K_CM(2) E2K_CM(3) E2K_CM(4) E2K_CM(5) E2K_CM(6) E2K_CM(7),
+    E2K_SEL4(8, 0, 1, 2, 3) | E2K_SEL4(8, 4, 5, 6, 7))
+E2K_GATHER(bn_gather_e2k_w6, 16,
+    E2K_CM(0) E2K_CM(1) E2K_CM(2) E2K_CM(3) E2K_CM(4) E2K_CM(5) E2K_CM(6) E2K_CM(7)
+        E2K_CM(8) E2K_CM(9) E2K_CM(10) E2K_CM(11) E2K_CM(12) E2K_CM(13) E2K_CM(14) E2K_CM(15),
+    (E2K_SEL4(16, 0, 1, 2, 3) | E2K_SEL4(16, 4, 5, 6, 7))
+        | (E2K_SEL4(16, 8, 9, 10, 11) | E2K_SEL4(16, 12, 13, 14, 15)))
+#endif
+
 static int MOD_EXP_CTIME_COPY_FROM_PREBUF(BIGNUM *b, int top,
     unsigned char *buf, int idx,
     int window)
@@ -546,6 +592,20 @@ static int MOD_EXP_CTIME_COPY_FROM_PREBUF(BIGNUM *b, int top,
 
     if (bn_wexpand(b, top) == NULL)
         return 0;
+
+#if defined(__e2k__) && defined(SIXTY_FOUR_BIT_LONG)
+    if (window >= 4 && window <= 6) {
+        if (window == 6)
+            bn_gather_e2k_w6(b->d, top, (const BN_ULONG *)buf, idx);
+        else if (window == 5)
+            bn_gather_e2k_w5(b->d, top, (const BN_ULONG *)buf, idx);
+        else
+            bn_gather_e2k_w4(b->d, top, (const BN_ULONG *)buf, idx);
+        b->top = top;
+        b->flags |= BN_FLG_FIXED_TOP;
+        return 1;
+    }
+#endif
 
     if (window <= 3) {
         for (i = 0; i < top; i++, table += width) {
