@@ -184,6 +184,13 @@ void gcm_ghash_v8(uint64_t Xi[2], const u128 Htable[16], const uint8_t *inp, siz
 #endif
 #endif
 
+#if defined(__e2k__) && defined(VPAES_ASM) && __iset__ >= 5
+#define VPAES_CAPABLE 1
+void vpaes_ctr32_encrypt_blocks(const unsigned char *in, unsigned char *out,
+    size_t blocks, const void *key, const unsigned char ivec[16]);
+#define VPAES_CTR32 vpaes_ctr32_encrypt_blocks
+#endif
+
 #if (defined(__x86_64) || defined(__x86_64__) || defined(_M_AMD64) || defined(_M_X64)) \
     && !defined(OPENSSL_NO_ASM)                                                        \
     && ((defined(__GNUC__) && !defined(__clang__) && (__GNUC__ >= 8))                  \

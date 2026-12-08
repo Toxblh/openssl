@@ -111,7 +111,12 @@ static int vpaes_initkey(PROV_CIPHER_CTX *ctx,
         } else {
             return ossl_cipher_set_aes_initkey(ctx, key, keylen,
                 vpaes_set_encrypt_key, vpaes_encrypt, NULL,
-                (cbc128_f)vpaes_cbc_encrypt, NULL);
+                (cbc128_f)vpaes_cbc_encrypt,
+#ifdef VPAES_CTR32
+                (ctr128_f)VPAES_CTR32);
+#else
+                NULL);
+#endif
         }
     }
     return -1;
