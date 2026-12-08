@@ -21,6 +21,10 @@ IF[{- !$disabled{asm} -}]
 
   $POLY1305ASM_c64xplus=poly1305-c64xplus.s
 
+  $POLY1305ASM_e2k=poly1305_e2k.c
+  $POLY1305ASM_e2kv6=$POLY1305ASM_e2k
+  $POLY1305ASM_e2kv7=$POLY1305ASM_e2k
+
   # Now that we have defined all the arch specific variables, use the
   # appropriate one, and define the appropriate macros
   IF[$POLY1305ASM_{- $target{asm_arch} -}]
