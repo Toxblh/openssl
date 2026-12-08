@@ -135,7 +135,12 @@ static const BN_ULONG ONE[P256_LIMBS] = {
 static NISTZ256_PRE_COMP *ecp_nistz256_pre_comp_new(const EC_GROUP *group);
 
 /* Precomputed tables for the default generator */
+#ifdef ECP_NISTZ256_C_TABLE
+/* The backend is in C and has no copy of the table of its own */
+#include "ecp_nistz256_table.c"
+#else
 extern const PRECOMP256_ROW ecp_nistz256_precomputed[37];
+#endif
 
 /* Recode window to a signed digit, see ecp_nistputil.c for details */
 static unsigned int _booth_recode_w5(unsigned int in)
@@ -996,7 +1001,7 @@ __owur static int ecp_nistz256_points_mul(const EC_GROUP *group,
              * is because applications, such as Apache, do not use
              * EC_KEY_precompute_mult.
              */
-            preComputedTable = ecp_nistz256_precomputed;
+            preComputedTable = (const PRECOMP256_ROW *)ecp_nistz256_precomputed;
         }
 
         if (preComputedTable) {
@@ -1244,7 +1249,7 @@ static int ecp_nistz256_window_have_precompute_mult(const EC_GROUP *group)
     return HAVEPRECOMP(group, nistz256);
 }
 
-#if defined(__x86_64) || defined(__x86_64__) || defined(_M_AMD64) || defined(_M_X64) || defined(__powerpc64__) || defined(_ARCH_PP64) || defined(__aarch64__)
+#if defined(__x86_64) || defined(__x86_64__) || defined(_M_AMD64) || defined(_M_X64) || defined(__powerpc64__) || defined(_ARCH_PP64) || defined(__aarch64__) || defined(__e2k__)
 /*
  * Montgomery mul modulo Order(P): res = a*b*2^-256 mod Order(P)
  */
