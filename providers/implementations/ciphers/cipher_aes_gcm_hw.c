@@ -61,8 +61,13 @@ static int aes_gcm_initkey(PROV_GCM_CTX *ctx, const unsigned char *key,
 
 #ifdef VPAES_CAPABLE
         if (VPAES_CAPABLE) {
+#ifdef VPAES_CTR32
+        return ossl_aes_gcm_hw_initkey(ctx, key, keylen, vpaes_set_encrypt_key,
+            vpaes_encrypt, (ctr128_f)VPAES_CTR32);
+#else
         return ossl_aes_gcm_hw_initkey(ctx, key, keylen, vpaes_set_encrypt_key,
             vpaes_encrypt, NULL);
+#endif
     } else
 #endif /* VPAES_CAPABLE */
 

@@ -62,6 +62,13 @@ IF[{- !$disabled{asm} -}]
   $AESASM_loongarch64=aes_core.c aes_cbc.c vpaes-loongarch64.S
   $AESDEF_loongarch64=VPAES_ASM
 
+  $AESASM_e2k=aes_core.c aes_cbc.c vpaes-e2k.c
+  $AESDEF_e2k=VPAES_ASM
+  $AESASM_e2kv6=$AESASM_e2k
+  $AESDEF_e2kv6=$AESDEF_e2k
+  $AESASM_e2kv7=$AESASM_e2k
+  $AESDEF_e2kv7=$AESDEF_e2k
+
   # Now that we have defined all the arch specific variables, use the
   # appropriate one, and define the appropriate macros
   IF[$AESASM_{- $target{asm_arch} -}]
@@ -177,3 +184,7 @@ GENERATE[aes-c64xplus.S]=asm/aes-c64xplus.pl
 
 GENERATE[vpaes-loongarch64.S]=asm/vpaes-loongarch64.pl
 INCLUDE[vpaes-loongarch64.o]=..
+
+DEPEND[vpaes-e2k.o]=vpaes-e2k-bs.h
+GENERATE[vpaes-e2k-bs.h]=asm/vpaes-e2k-bs.pl
+INCLUDE[vpaes-e2k.o]=.

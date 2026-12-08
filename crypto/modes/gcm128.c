@@ -326,6 +326,163 @@ void gcm_ghash_4bit(uint64_t Xi[2], const u128 Htable[16], const uint8_t *inp,
     size_t len);
 #endif
 
+#if defined(__e2k__) && defined(BSWAP8) && !defined(GHASH_ASM) \
+    && !defined(OPENSSL_SMALL_FOOTPRINT)
+/*
+ * Constant-time GHASH for Elbrus without carry-less multiply (before v6):
+ * 64x64 carry-less products from integer multiplies of operands masked to
+ * every fourth bit, so that the carries land in the holes (BearSSL's
+ * "ctmul64"), bitrevd for the upper halves, Karatsuba, and four blocks per
+ * reduction with H^4..H^1 so that the multiply chains overlap.  Unlike the
+ * 4-bit tables, nothing is indexed by secret data.  Htable[0..3] hold
+ * H^1..H^4.
+ */
+#define GHASH_E2K
+
+#define M0 0x1111111111111111ULL
+#define M1 0x2222222222222222ULL
+#define M2 0x4444444444444444ULL
+#define M3 0x8888888888888888ULL
+
+typedef struct {
+    uint64_t m0, m1, m2, m3;
+} GE2K_HM;
+
+/* Karatsuba operands of one H power, plain and bit-reversed, split by masks */
+typedef struct {
+    GE2K_HM h0, h1, h2, h0r, h1r, h2r;
+} GE2K_HK;
+
+/* lcc expands an 8-byte memcpy into byte loads; use plain loads instead */
+typedef uint64_t u64_aX __attribute__((aligned(1), may_alias));
+
+static ossl_inline GE2K_HM ge2k_hm(uint64_t y)
+{
+    GE2K_HM r = { y & M0, y & M1, y & M2, y & M3 };
+
+    return r;
+}
+
+static ossl_inline uint64_t ge2k_bmul64(uint64_t x, GE2K_HM y)
+{
+    uint64_t x0 = x & M0, x1 = x & M1, x2 = x & M2, x3 = x & M3;
+    uint64_t z0, z1, z2, z3;
+
+    z0 = (x0 * y.m0) ^ (x1 * y.m3) ^ (x2 * y.m2) ^ (x3 * y.m1);
+    z1 = (x0 * y.m1) ^ (x1 * y.m0) ^ (x2 * y.m3) ^ (x3 * y.m2);
+    z2 = (x0 * y.m2) ^ (x1 * y.m1) ^ (x2 * y.m0) ^ (x3 * y.m3);
+    z3 = (x0 * y.m3) ^ (x1 * y.m2) ^ (x2 * y.m1) ^ (x3 * y.m0);
+    return (z0 & M0) | (z1 & M1) | (z2 & M2) | (z3 & M3);
+}
+
+static GE2K_HK ge2k_hkey(uint64_t h1, uint64_t h0)
+{
+    GE2K_HK k;
+    uint64_t h0r = __builtin_e2k_bitrevd(h0), h1r = __builtin_e2k_bitrevd(h1);
+
+    k.h0 = ge2k_hm(h0);
+    k.h1 = ge2k_hm(h1);
+    k.h2 = ge2k_hm(h0 ^ h1);
+    k.h0r = ge2k_hm(h0r);
+    k.h1r = ge2k_hm(h1r);
+    k.h2r = ge2k_hm(h0r ^ h1r);
+    return k;
+}
+
+/* unreduced 256-bit product v[3..0], bit-reflected as in BearSSL */
+static ossl_inline void ge2k_mul(uint64_t y1, uint64_t y0, const GE2K_HK *k,
+    uint64_t v[4])
+{
+    uint64_t y0r = __builtin_e2k_bitrevd(y0), y1r = __builtin_e2k_bitrevd(y1);
+    uint64_t z0 = ge2k_bmul64(y0, k->h0), z1 = ge2k_bmul64(y1, k->h1);
+    uint64_t z2 = ge2k_bmul64(y0 ^ y1, k->h2);
+    uint64_t z0h = ge2k_bmul64(y0r, k->h0r), z1h = ge2k_bmul64(y1r, k->h1r);
+    uint64_t z2h = ge2k_bmul64(y0r ^ y1r, k->h2r);
+
+    z2 ^= z0 ^ z1;
+    z2h ^= z0h ^ z1h;
+    z0h = __builtin_e2k_bitrevd(z0h) >> 1;
+    z1h = __builtin_e2k_bitrevd(z1h) >> 1;
+    z2h = __builtin_e2k_bitrevd(z2h) >> 1;
+    v[0] = z0;
+    v[1] = z0h ^ z2;
+    v[2] = z1 ^ z2h;
+    v[3] = z1h;
+}
+
+static ossl_inline void ge2k_reduce(uint64_t v0, uint64_t v1, uint64_t v2,
+    uint64_t v3, uint64_t *y1, uint64_t *y0)
+{
+    v3 = (v3 << 1) | (v2 >> 63);
+    v2 = (v2 << 1) | (v1 >> 63);
+    v1 = (v1 << 1) | (v0 >> 63);
+    v0 = (v0 << 1);
+    v2 ^= v0 ^ (v0 >> 1) ^ (v0 >> 2) ^ (v0 >> 7);
+    v1 ^= (v0 << 63) ^ (v0 << 62) ^ (v0 << 57);
+    v3 ^= v1 ^ (v1 >> 1) ^ (v1 >> 2) ^ (v1 >> 7);
+    v2 ^= (v1 << 63) ^ (v1 << 62) ^ (v1 << 57);
+    *y0 = v2;
+    *y1 = v3;
+}
+
+#define GE2K_LOAD(p) BSWAP8(*(const u64_aX *)(p))
+
+static void gcm_init_e2k(u128 Htable[16], const uint64_t H[2])
+{
+    GE2K_HK k = ge2k_hkey(H[0], H[1]);
+    uint64_t v[4], y1 = H[0], y0 = H[1];
+    int i;
+
+    memset(Htable, 0, 16 * sizeof(u128));
+    Htable[0].hi = y1;
+    Htable[0].lo = y0;
+    for (i = 1; i < 4; i++) {
+        ge2k_mul(y1, y0, &k, v);
+        ge2k_reduce(v[0], v[1], v[2], v[3], &y1, &y0);
+        Htable[i].hi = y1;
+        Htable[i].lo = y0;
+    }
+}
+
+static void gcm_ghash_e2k(uint64_t Xi[2], const u128 Htable[16],
+    const uint8_t *inp, size_t len)
+{
+    GE2K_HK k[4];
+    uint64_t y1 = GE2K_LOAD(Xi), y0 = GE2K_LOAD(Xi + 1);
+    uint64_t a[4], b[4], c[4], d[4];
+    int i;
+
+    for (i = 0; i < 4; i++)
+        k[i] = ge2k_hkey(Htable[i].hi, Htable[i].lo);
+    for (; len >= 64; inp += 64, len -= 64) {
+        ge2k_mul(y1 ^ GE2K_LOAD(inp), y0 ^ GE2K_LOAD(inp + 8), &k[3], a);
+        ge2k_mul(GE2K_LOAD(inp + 16), GE2K_LOAD(inp + 24), &k[2], b);
+        ge2k_mul(GE2K_LOAD(inp + 32), GE2K_LOAD(inp + 40), &k[1], c);
+        ge2k_mul(GE2K_LOAD(inp + 48), GE2K_LOAD(inp + 56), &k[0], d);
+        ge2k_reduce(a[0] ^ b[0] ^ c[0] ^ d[0], a[1] ^ b[1] ^ c[1] ^ d[1],
+            a[2] ^ b[2] ^ c[2] ^ d[2], a[3] ^ b[3] ^ c[3] ^ d[3], &y1, &y0);
+    }
+    for (; len >= 16; inp += 16, len -= 16) {
+        ge2k_mul(y1 ^ GE2K_LOAD(inp), y0 ^ GE2K_LOAD(inp + 8), &k[0], a);
+        ge2k_reduce(a[0], a[1], a[2], a[3], &y1, &y0);
+    }
+    Xi[0] = BSWAP8(y1);
+    Xi[1] = BSWAP8(y0);
+}
+
+/*
+ * Xi = Xi * H, computed as GHASH of one zero block: lcc 1.29.16 at -O3
+ * miscompiles the same multiplication written as straight-line code
+ * outside a loop.
+ */
+static void gcm_gmult_e2k(uint64_t Xi[2], const u128 Htable[16])
+{
+    static const uint8_t zero[16] = { 0 };
+
+    gcm_ghash_e2k(Xi, Htable, zero, 16);
+}
+#endif
+
 #define GCM_MUL(ctx) ctx->funcs.gmult(ctx->Xi.u, ctx->Htable)
 #if defined(GHASH_ASM) || !defined(OPENSSL_SMALL_FOOTPRINT)
 #define GHASH(ctx, in, len) ctx->funcs.ghash((ctx)->Xi.u, (ctx)->Htable, in, len)
@@ -562,6 +719,11 @@ static void gcm_get_funcs(struct gcm_funcs_st *ctx)
     ctx->ginit = gcm_init_e2kv6_clmul;
     ctx->gmult = gcm_gmult_e2kv6_clmul;
     ctx->ghash = gcm_ghash_e2kv6_clmul;
+    return;
+#elif defined(GHASH_E2K)
+    ctx->ginit = gcm_init_e2k;
+    ctx->gmult = gcm_gmult_e2k;
+    ctx->ghash = gcm_ghash_e2k;
     return;
 #elif defined(GHASH_ASM)
     /* all other architectures use the generic names */
